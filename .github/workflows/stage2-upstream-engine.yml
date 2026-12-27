@@ -78,7 +78,8 @@ jobs:
           while IFS= read -r candidate; do
             [ -n "$candidate" ] || continue
             machine="$("$READelf" -h "$candidate" 2>/dev/null | sed -n '/Machine:/p')"
-            if [[ "$machine" == *AArch64* ]]; then
+            machine_lc="$(printf '%s' "$machine" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$machine_lc" == *aarch64* ]]; then
               cp "$candidate" "stage2/arm64-v8a/${candidate##*/}"
               printf '%s\n' "$candidate" >> stage2/native-library-list.txt
             fi
@@ -97,7 +98,8 @@ jobs:
             else
               machine=""
             fi
-            if [[ "$machine" == *AArch64* ]]; then
+            machine_lc="$(printf '%s' "$machine" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$machine_lc" == *aarch64* ]]; then
                 mv "$tmp" "$out"
                 printf '%s!%s\n' "$apk" "$entry" >> stage2/native-library-list.txt
               else
