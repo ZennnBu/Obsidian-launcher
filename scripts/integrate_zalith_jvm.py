@@ -135,15 +135,15 @@ text = text.replace(
     "): LaunchOutcome {\n        return withContext(Dispatchers.IO) {",
     1,
 )
-text = text.replace(
-    "        LaunchOutcome.Started(prepared)\n    }\n\n    fun stopGame() {",
-    "        LaunchOutcome.Started(prepared)\n        }\n    }\n\n    fun stopGame() {",
-    1,
-)
-if "): LaunchOutcome {\n        return withContext(Dispatchers.IO) {" not in text:
+# The original expression body closes with one brace. Add the outer function
+# brace immediately before the next class method, independent of stopGame's body.
+anchor = "\n    fun stopGame()"
+if text.count(anchor) != 1:
+    raise SystemExit("GameProcessManager.kt: stopGame method anchor not found exactly once")
+text = text.replace(anchor, "\n        }\n    }\n\n    fun stopGame()", 1)
+if "): LaunchOutcome {\\n        return withContext(Dispatchers.IO) {" not in text:
     raise SystemExit("Could not convert GameProcessManager.launch to explicit block body")
-if "LaunchOutcome.Started(prepared)\n        }\n    }\n\n    fun stopGame()" not in text:
-    raise SystemExit("Could not close explicit GameProcessManager.launch block")
+
 
 manager.write_text(text, encoding="utf-8")
 
