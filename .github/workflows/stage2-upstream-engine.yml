@@ -73,16 +73,24 @@ jobs:
           READelf="$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
           test -n "$READelf"
 
-          NATIVE_ROOT="$GITHUB_WORKSPACE/upstream/app_mojo/build/intermediates/merged_native_libs/fullDebug/mergeFullDebugNativeLibs/out/lib/arm64-v8a"
-          echo "Reading ARM64 native libraries from: $NATIVE_ROOT"
-          test -d "$NATIVE_ROOT"
-          find "$NATIVE_ROOT" -maxdepth 1 -type f -name '*.so' -print | sort > stage2/candidate-list.txt
-          cat stage2/candidate-list.txt
-          while IFS= read -r candidate; do
-            [ -n "$candidate" ] || continue
-            cp "$candidate" "stage2/arm64-v8a/${candidate##*/}"
-            printf '%s\\n' "$candidate" >> stage2/native-library-list.txt
-          done < stage2/candidate-list.txt
+          shopt -s nullglob
+          roots=(
+            "$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/cxx/Debug/*/obj/arm64-v8a
+            "$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/merged_native_libs/*/merge*NativeLibs/out/lib/arm64-v8a
+            "$GITHUB_WORKSPACE"/upstream/app_mojo/src/main/jniLibs/arm64-v8a
+          )
+          printf 'Found %s ARM64 native output directories\\n' "${#roots[@]}"
+          for root in "${roots[@]}"; do
+            echo "Scanning: $root"
+            while IFS= read -r candidate; do
+              [ -n "$candidate" ] || continue
+              out="stage2/arm64-v8a/${candidate##*/}"
+              if [ ! -s "$out" ]; then
+                cp "$candidate" "$out"
+                printf '%s\\n' "$candidate" >> stage2/native-library-list.txt
+              fi
+            done < <(find "$root" -maxdepth 1 -type f -name '*.so' -print | sort)
+          done
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
             echo "ERROR: Upstream build completed but no AArch64 ELF shared libraries were found."
