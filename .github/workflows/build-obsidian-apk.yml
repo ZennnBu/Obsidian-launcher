@@ -7,6 +7,8 @@ name: Build Obsidian Launcher APK
       - 'obsidian-launcher-2.0.zip'
       - '.github/workflows/build-obsidian-apk.yml'
       - 'scripts/apply_obsidian_source_fixes.py'
+      - 'scripts/integrate_zalith_jvm.py'
+      - 'integration/zalith-jvm/obsidian_jvm_launcher.c'
 
 permissions:
   contents: read
@@ -35,6 +37,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/apply_obsidian_source_fixes.py extracted
+
+      - name: Integrate Android Bionic JVM launcher bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/integrate_zalith_jvm.py extracted
 
       - name: Locate Android Gradle project
         shell: bash
