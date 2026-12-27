@@ -73,40 +73,24 @@ jobs:
           READelf="$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
           test -n "$READelf"
 
-          # Search the complete upstream module. Gradle/AGP versions place
-          # CMake outputs in different directories, so do not assume .cxx layout.
-          while IFS= read -r candidate; do
-            [ -n "$candidate" ] || continue
-            machine="$("$READelf" -h "$candidate" 2>/dev/null | sed -n '/Machine:/p')"
-            machine_lc="$(printf '%s' "$machine" | tr '[:upper:]' '[:lower:]')"
-            if [[ "$machine_lc" == *aarch64* ]]; then
-              cp "$candidate" "stage2/arm64-v8a/${candidate##*/}"
-              printf '%s\n' "$candidate" >> stage2/native-library-list.txt
-            fi
-          done < <(find -L upstream -type f -name '*.so' -print 2>/dev/null | sort -u)
-
-          # Also inspect every generated APK, including flavor-specific paths.
-          while IFS= read -r apk; do
-            [ -n "$apk" ] || continue
-            while IFS= read -r entry; do
-              [ -n "$entry" ] || continue
-              out="stage2/arm64-v8a/${entry##*/}"
-              [ -s "$out" ] && continue
-              tmp="$(mktemp)"
-              if unzip -p "$apk" "$entry" > "$tmp"; then
-              machine="$("$READelf" -h "$tmp" 2>/dev/null | sed -n '/Machine:/p')"
-            else
-              machine=""
-            fi
-            machine_lc="$(printf '%s' "$machine" | tr '[:upper:]' '[:lower:]')"
-            if [[ "$machine_lc" == *aarch64* ]]; then
-                mv "$tmp" "$out"
-                printf '%s!%s\n' "$apk" "$entry" >> stage2/native-library-list.txt
-              else
-                rm -f "$tmp"
+          # AGP merges native libraries under merged_native_libs/<variant>.
+          # Select the ARM64 directory explicitly; the directory itself is the ABI
+          # contract, avoiding fragile readelf/grep pipeline detection.
+          for root in \
+            upstream/app_mojo/build/intermediates/merged_native_libs/fullDebug/mergeFullDebugNativeLibs/out/lib/arm64-v8a \
+            upstream/app_mojo/build/intermediates/merged_native_libs/noruntimeDebug/mergeNoruntimeDebugNativeLibs/out/lib/arm64-v8a \
+            upstream/app_mojo/src/main/jniLibs/arm64-v8a \
+            upstream/app_mojo/build/intermediates/cxx/Debug/*/obj/arm64-v8a; do
+            [ -d "$root" ] || continue
+            while IFS= read -r candidate; do
+              [ -n "$candidate" ] || continue
+              out="stage2/arm64-v8a/${candidate##*/}"
+              if [ ! -s "$out" ]; then
+                cp "$candidate" "$out"
+                printf '%s\\n' "$candidate" >> stage2/native-library-list.txt
               fi
-            done < <(unzip -Z1 "$apk" | grep '^lib/arm64-v8a/.*\.so$' || true)
-          done < <(find -L upstream -type f -name '*.apk' -print 2>/dev/null | sort)
+            done < <(find "$root" -maxdepth 1 -type f -name '*.so' -print | sort)
+          done
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
             echo "ERROR: Upstream build completed but no AArch64 ELF shared libraries were found."
