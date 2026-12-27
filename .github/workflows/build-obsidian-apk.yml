@@ -124,6 +124,30 @@ jobs:
           sha256sum build-output/Obsidian-Launcher-2.0-debug.apk
           ls -lh build-output/Obsidian-Launcher-2.0-debug.apk
 
+      - name: Verify packaged ARM64 native JVM bridge
+        if: success()
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$GITHUB_WORKSPACE/build-output/Obsidian-Launcher-2.0-debug.apk"
+          test -s "$APK"
+          mkdir -p "$GITHUB_WORKSPACE/native-audit"
+          unzip -q "$APK" 'lib/arm64-v8a/*.so' -d "$GITHUB_WORKSPACE/native-audit"
+          BRIDGE="$GITHUB_WORKSPACE/native-audit/lib/arm64-v8a/libobsidian_bridge.so"
+          if [ ! -s "$BRIDGE" ]; then
+            echo "::error::ARM64 APK is missing libobsidian_bridge.so"
+            find "$GITHUB_WORKSPACE/native-audit" -type f -print || true
+            exit 1
+          fi
+          if ! readelf -Ws "$BRIDGE" | grep -q 'Java_com_oracle_dalvik_VMLauncher_launchJVM'; then
+            echo "::error::ARM64 native bridge does not export the VMLauncher JNI entry point"
+            readelf -Ws "$BRIDGE" | grep -E 'VMLauncher|JLI_Launch' || true
+            exit 1
+          fi
+          echo "ARM64 native bridge and VMLauncher JNI symbol verified."
+          sha256sum "$BRIDGE"
+
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
