@@ -1,29 +1,24 @@
-# Stage 2 builds upstream MojoLauncher native libraries for arm64-v8a.
 name: Stage 2 - Build Upstream Engine Natives (arm64-v8a)
 
-on:
+'on':
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
-
-concurrency:
-  group: obsidian-stage2-engine
-  cancel-in-progress: false
 
 jobs:
   build-mojo-natives:
     name: Build MojoLauncher native stack
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-
     steps:
       - name: Checkout Obsidian repository
         uses: actions/checkout@v4
 
-      - name: Checkout upstream MojoLauncher with submodules
+      - name: Checkout MojoLauncher and submodules
         uses: actions/checkout@v4
         with:
           repository: MojoLauncher/MojoLauncher
@@ -36,7 +31,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -44,50 +39,51 @@ jobs:
           packages: platform-tools
 
       - name: Install Android build dependencies
+        shell: bash
         run: |
+          set -euo pipefail
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
 
-      - name: Verify upstream checkout and submodules
+      - name: Verify upstream checkout
         working-directory: upstream
+        shell: bash
         run: |
-          echo "MojoLauncher commit: $(git rev-parse HEAD)"
+          set -euo pipefail
+          git rev-parse HEAD
           git submodule status
           test -f app_mojo/src/main/jni/CMakeLists.txt
           test -f app_mojo/build.gradle
 
-      - name: Build upstream Android app and native libraries
+      - name: Build upstream Android app
         working-directory: upstream
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :app_mojo:assembleDebug --no-daemon --stacktrace
-
-      - name: Extract and audit arm64-v8a native libraries
         shell: bash
         run: |
           set -euo pipefail
-          APK="$(find upstream/app_mojo/build/outputs/apk -type f -path '*/full/debug/*.apk' | head -n 1)"
+          chmod +x ./gradlew
+          ./gradlew :app_mojo:assembleDebug --no-daemon --stacktrace
+
+      - name: Extract and audit ARM64 native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find upstream/app_mojo/build/outputs/apk -type f -path '*/full/debug/*.apk' -print -quit)"
           if [ -z "$APK" ]; then
             echo "ERROR: Full debug APK was not produced."
-            find upstream/app_mojo/build/outputs -maxdepth 5 -type f -print || true
+            find upstream/app_mojo/build/outputs -maxdepth 6 -type f -name '*.apk' -print || true
             exit 1
           fi
 
           mkdir -p stage2/arm64-v8a stage2/licenses
           unzip -Z1 "$APK" | grep '^lib/arm64-v8a/.*\.so$' > stage2/native-library-list.txt
-          if [ ! -s stage2/native-library-list.txt ]; then
-            echo "ERROR: No arm64-v8a native libraries found in upstream APK."
-            exit 1
-          fi
+          test -s stage2/native-library-list.txt
+
           while IFS= read -r entry; do
             unzip -p "$APK" "$entry" > "stage2/arm64-v8a/${entry##*/}"
           done < stage2/native-library-list.txt
 
-          NDK_READelf="$(find "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt" -type f -name llvm-readelf | head -n 1)"
-          if [ -z "$NDK_READelf" ]; then
-            echo "ERROR: NDK llvm-readelf not found."
-            exit 1
-          fi
+          READelf="$(find "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
+          test -n "$READelf"
 
           {
             echo "# Obsidian Stage 2 Native Dependency Report"
@@ -95,7 +91,6 @@ jobs:
             echo "- Upstream: MojoLauncher/MojoLauncher"
             echo "- Ref: v3_openjdk"
             echo "- Commit: $(git -C upstream rev-parse HEAD)"
-            echo "- APK: $APK"
             echo "- ABI: arm64-v8a"
             echo
             echo "## Submodules"
@@ -107,101 +102,18 @@ jobs:
               echo "### $(basename "$so")"
               echo "- SHA256: $(sha256sum "$so" | awk '{print $1}')"
               echo "- Size: $(stat -c '%s' "$so") bytes"
-              echo
-              echo "ELF header:"
-              "$NDK_READelf" -h "$so" | grep -E 'Class:|Data:|Machine:'
-              echo
-              echo "DT_NEEDED dependencies:"
-              "$NDK_READelf" -d "$so" | grep 'NEEDED' || true
-              echo
-              echo "Exported JNI entrypoints:"
-              "$NDK_READelf" --dyn-syms --wide "$so" | awk '$7 != "UND" && ($8 ~ /^JNI_OnLoad$/ || $8 ~ /^Java_/) {print}' || true
-            done < <(find stage2/arm64-v8a -maxdepth 1 -type f -name '*.so' | sort)
+              "$READelf" -h "$so" | grep -E 'Class:|Machine:'
+              echo "DT_NEEDED:"
+              "$READelf" -d "$so" | grep 'NEEDED' || true
+              echo "JNI exports:"
+              "$READelf" --dyn-syms --wide "$so" | awk '$7 != "UND" && ($8 ~ /^JNI_OnLoad$/ || $8 ~ /^Java_/) {print}' || true
+            done < <(find stage2/arm64-v8a -type f -name '*.so' | sort)
           } > stage2/stage2_arm64_dependency_report.txt
 
-          cp upstream/LICENSE stage2/licenses/MojoLauncher-LICENSE 2>/dev/null || true
-          for f in upstream/mojoexec/LICENSE upstream/sdl/LICENSE upstream/glfw/LICENSE; do
-            if [ -f "$f" ]; then
-              cp "$f" "stage2/licenses/$(basename "$(dirname "$f")")-LICENSE"
-            fi
-          done
+          cp upstream/LICENSE stage2/licenses/MojoLauncher-LICENSE || true
+          find stage2/arm64-v8a -type f -maxdepth 1 -printf '%f %s bytes\n' | sort
 
-          echo "Extracted native libraries:"
-          find stage2/arm64-v8a -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
-          cat stage2/stage2_arm64_dependency_report.txt
-
-      - name: Upload arm64 native stack and dependency report
-        uses: actions/upload-artifact@v4
-        with:
-          name: obsidian-stage2-arm64-natives
-          path: stage2/
-          if-no-files-found: error
-          retention-days: 14
- | head -n 1)"
-          if [ -z "$APK" ]; then
-            echo "ERROR: Full debug APK was not produced."
-            find upstream/app_mojo/build/outputs -maxdepth 5 -type f -print || true
-            exit 1
-          fi
-
-          mkdir -p stage2/arm64-v8a stage2/licenses
-          unzip -Z1 "$APK" | grep '^lib/arm64-v8a/.*\.so$' > stage2/native-library-list.txt
-          if [ ! -s stage2/native-library-list.txt ]; then
-            echo "ERROR: No arm64-v8a native libraries found in upstream APK."
-            exit 1
-          fi
-          while IFS= read -r entry; do
-            unzip -p "$APK" "$entry" > "stage2/arm64-v8a/${entry##*/}"
-          done < stage2/native-library-list.txt
-
-          NDK_READelf="$(find "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt" -type f -name llvm-readelf | head -n 1)"
-          if [ -z "$NDK_READelf" ]; then
-            echo "ERROR: NDK llvm-readelf not found."
-            exit 1
-          fi
-
-          {
-            echo "# Obsidian Stage 2 Native Dependency Report"
-            echo
-            echo "- Upstream: MojoLauncher/MojoLauncher"
-            echo "- Ref: v3_openjdk"
-            echo "- Commit: $(git -C upstream rev-parse HEAD)"
-            echo "- APK: $APK"
-            echo "- ABI: arm64-v8a"
-            echo
-            echo "## Submodules"
-            git -C upstream submodule status
-            echo
-            echo "## Native libraries"
-            while IFS= read -r so; do
-              echo
-              echo "### $(basename "$so")"
-              echo "- SHA256: $(sha256sum "$so" | awk '{print $1}')"
-              echo "- Size: $(stat -c '%s' "$so") bytes"
-              echo
-              echo "ELF header:"
-              "$NDK_READelf" -h "$so" | grep -E 'Class:|Data:|Machine:'
-              echo
-              echo "DT_NEEDED dependencies:"
-              "$NDK_READelf" -d "$so" | grep 'NEEDED' || true
-              echo
-              echo "Exported JNI entrypoints:"
-              "$NDK_READelf" --dyn-syms --wide "$so" | awk '$7 != "UND" && ($8 ~ /^JNI_OnLoad$/ || $8 ~ /^Java_/) {print}' || true
-            done < <(find stage2/arm64-v8a -maxdepth 1 -type f -name '*.so' | sort)
-          } > stage2/stage2_arm64_dependency_report.txt
-
-          cp upstream/LICENSE stage2/licenses/MojoLauncher-LICENSE 2>/dev/null || true
-          for f in upstream/mojoexec/LICENSE upstream/sdl/LICENSE upstream/glfw/LICENSE; do
-            if [ -f "$f" ]; then
-              cp "$f" "stage2/licenses/$(basename "$(dirname "$f")")-LICENSE"
-            fi
-          done
-
-          echo "Extracted native libraries:"
-          find stage2/arm64-v8a -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
-          cat stage2/stage2_arm64_dependency_report.txt
-
-      - name: Upload arm64 native stack and dependency report
+      - name: Upload native libraries and dependency report
         uses: actions/upload-artifact@v4
         with:
           name: obsidian-stage2-arm64-natives
