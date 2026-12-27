@@ -67,20 +67,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="$(find upstream/app_mojo/build/outputs/apk -type f -path '*/full/debug/*.apk' -print -quit)"
-          if [ -z "$APK" ]; then
-            echo "ERROR: Full debug APK was not produced."
-            find upstream/app_mojo/build/outputs -maxdepth 6 -type f -name '*.apk' -print || true
-            exit 1
+          mkdir -p stage2/arm64-v8a stage2/licenses
+          : > stage2/native-library-list.txt
+
+          # Prefer the native build outputs. Some upstream APK variants omit
+          # native entries even though CMake successfully produced ARM64 .so files.
+          while IFS= read -r so; do
+            [ -n "$so" ] || continue
+            cp "$so" "stage2/arm64-v8a/${so##*/}"
+            printf '%s\n' "$so" >> stage2/native-library-list.txt
+          done < <(find upstream/app_mojo/.cxx upstream/app_mojo/build/intermediates/merged_native_libs -type f -path '*/arm64-v8a/*.so' 2>/dev/null | sort -u || true)
+
+          # Fall back to native libraries packaged in the full debug APK.
+          if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
+            APK="$(find upstream/app_mojo/build/outputs/apk -type f -path '*/full/debug/*.apk' -print -quit)"
+            if [ -n "$APK" ]; then
+              unzip -Z1 "$APK" | grep '^lib/arm64-v8a/.*\.so$' > stage2/native-library-list.txt || true
+              while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                unzip -p "$APK" "$entry" > "stage2/arm64-v8a/${entry##*/}"
+              done < stage2/native-library-list.txt
+            fi
           fi
 
-          mkdir -p stage2/arm64-v8a stage2/licenses
-          unzip -Z1 "$APK" | grep '^lib/arm64-v8a/.*\.so$' > stage2/native-library-list.txt
-          test -s stage2/native-library-list.txt
-
-          while IFS= read -r entry; do
-            unzip -p "$APK" "$entry" > "stage2/arm64-v8a/${entry##*/}"
-          done < stage2/native-library-list.txt
+          if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
+            echo "ERROR: No ARM64 native libraries found in CMake outputs, merged native libraries, or APK."
+            echo "CMake output directories:"
+            find upstream/app_mojo/.cxx -maxdepth 5 -type d 2>/dev/null | head -100 || true
+            echo "Native library candidates:"
+            find upstream/app_mojo -type f -name '*.so' -print || true
+            exit 1
+          fi
 
           READelf="$(find "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
           test -n "$READelf"
@@ -111,7 +128,7 @@ jobs:
           } > stage2/stage2_arm64_dependency_report.txt
 
           cp upstream/LICENSE stage2/licenses/MojoLauncher-LICENSE || true
-          find stage2/arm64-v8a -type f -maxdepth 1 -printf '%f %s bytes\n' | sort
+          find stage2/arm64-v8a -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
 
       - name: Upload native libraries and dependency report
         uses: actions/upload-artifact@v4
