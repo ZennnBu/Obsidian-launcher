@@ -69,38 +69,45 @@ jobs:
           set -euo pipefail
           mkdir -p stage2/arm64-v8a stage2/licenses
           : > stage2/native-library-list.txt
+          NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
+          READelf="$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
+          test -n "$READelf"
 
-          # Prefer the native build outputs. Some upstream APK variants omit
-          # native entries even though CMake successfully produced ARM64 .so files.
-          while IFS= read -r so; do
-            [ -n "$so" ] || continue
-            cp "$so" "stage2/arm64-v8a/${so##*/}"
-            printf '%s\n' "$so" >> stage2/native-library-list.txt
-          done < <(find upstream/app_mojo/.cxx upstream/app_mojo/build/intermediates/merged_native_libs -type f -path '*/arm64-v8a/*.so' 2>/dev/null | sort -u || true)
-
-          # Fall back to native libraries packaged in the full debug APK.
-          if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
-            APK="$(find upstream/app_mojo/build/outputs/apk -type f -path '*/full/debug/*.apk' -print -quit)"
-            if [ -n "$APK" ]; then
-              unzip -Z1 "$APK" | grep '^lib/arm64-v8a/.*\.so$' > stage2/native-library-list.txt || true
-              while IFS= read -r entry; do
-                [ -n "$entry" ] || continue
-                unzip -p "$APK" "$entry" > "stage2/arm64-v8a/${entry##*/}"
-              done < stage2/native-library-list.txt
+          # Search the complete upstream module. Gradle/AGP versions place
+          # CMake outputs in different directories, so do not assume .cxx layout.
+          while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            if "$READelf" -h "$candidate" 2>/dev/null | grep -q 'Machine:.*AArch64'; then
+              cp "$candidate" "stage2/arm64-v8a/${candidate##*/}"
+              printf '%s\n' "$candidate" >> stage2/native-library-list.txt
             fi
-          fi
+          done < <(find upstream/app_mojo -type f -name '*.so' -print 2>/dev/null | sort -u)
+
+          # Also inspect every generated APK, including flavor-specific paths.
+          while IFS= read -r apk; do
+            [ -n "$apk" ] || continue
+            while IFS= read -r entry; do
+              [ -n "$entry" ] || continue
+              out="stage2/arm64-v8a/${entry##*/}"
+              [ -s "$out" ] && continue
+              tmp="$(mktemp)"
+              if unzip -p "$apk" "$entry" > "$tmp" && "$READelf" -h "$tmp" 2>/dev/null | grep -q 'Machine:.*AArch64'; then
+                mv "$tmp" "$out"
+                printf '%s!%s\n' "$apk" "$entry" >> stage2/native-library-list.txt
+              else
+                rm -f "$tmp"
+              fi
+            done < <(unzip -Z1 "$apk" | grep '^lib/arm64-v8a/.*\.so$' || true)
+          done < <(find upstream/app_mojo -type f -name '*.apk' -print 2>/dev/null | sort)
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
-            echo "ERROR: No ARM64 native libraries found in CMake outputs, merged native libraries, or APK."
-            echo "CMake output directories:"
-            find upstream/app_mojo/.cxx -maxdepth 5 -type d 2>/dev/null | head -100 || true
-            echo "Native library candidates:"
+            echo "ERROR: Upstream build completed but no AArch64 ELF shared libraries were found."
+            echo "All upstream .so candidates:"
             find upstream/app_mojo -type f -name '*.so' -print || true
+            echo "Generated APKs:"
+            find upstream/app_mojo -type f -name '*.apk' -print || true
             exit 1
           fi
-
-          READelf="$(find "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
-          test -n "$READelf"
 
           {
             echo "# Obsidian Stage 2 Native Dependency Report"
@@ -108,15 +115,17 @@ jobs:
             echo "- Upstream: MojoLauncher/MojoLauncher"
             echo "- Ref: v3_openjdk"
             echo "- Commit: $(git -C upstream rev-parse HEAD)"
-            echo "- ABI: arm64-v8a"
+            echo "- ABI: arm64-v8a (verified ELF machine: AArch64)"
             echo
             echo "## Submodules"
             git -C upstream submodule status
             echo
             echo "## Native libraries"
             while IFS= read -r so; do
+              [ -n "$so" ] || continue
               echo
               echo "### $(basename "$so")"
+              echo "- Source: $(grep -F "/$(basename "$so")" stage2/native-library-list.txt | head -1)"
               echo "- SHA256: $(sha256sum "$so" | awk '{print $1}')"
               echo "- Size: $(stat -c '%s' "$so") bytes"
               "$READelf" -h "$so" | grep -E 'Class:|Machine:'
