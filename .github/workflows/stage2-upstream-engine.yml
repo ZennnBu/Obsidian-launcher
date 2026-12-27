@@ -4,8 +4,7 @@ name: Stage 2 - Build Upstream Engine Natives (arm64-v8a)
 on:
   workflow_dispatch:
   push:
-    paths:
-      - ".github/workflows/stage2-upstream-engine.yml"
+    branches: [main]
 
 permissions:
   contents: read
