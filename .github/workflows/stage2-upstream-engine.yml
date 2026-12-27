@@ -67,38 +67,55 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p stage2/arm64-v8a stage2/licenses
+          mkdir -p stage2/arm64-v8a stage2/licenses stage2/apk-extract
           : > stage2/native-library-list.txt
           NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
-          READelf="$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
-          test -n "$READelf"
+          READELF="$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
+          test -n "$READELF"
 
-          shopt -s nullglob
-          CMAKE_ARM64=("$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/cxx/Debug/*/obj/arm64-v8a/*.so)
-          JNILIBS_ARM64=("$GITHUB_WORKSPACE"/upstream/app_mojo/src/main/jniLibs/arm64-v8a/*.so)
-          MERGED_ARM64=("$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/merged_native_libs/*/merge*NativeLibs/out/lib/arm64-v8a/*.so)
-          echo "CMake ARM64 libraries: ${#CMAKE_ARM64[@]}"
-          echo "Bundled ARM64 libraries: ${#JNILIBS_ARM64[@]}"
-          echo "Merged ARM64 libraries: ${#MERGED_ARM64[@]}"
-          for candidate in "${CMAKE_ARM64[@]}" "${JNILIBS_ARM64[@]}" "${MERGED_ARM64[@]}"; do
-            [ -f "$candidate" ] || continue
-            out="stage2/arm64-v8a/${candidate##*/}"
-            if [ ! -s "$out" ]; then
+          # AGP/NDK versions place CMake outputs under .cxx (not reliably under
+          # build/intermediates/cxx). Scan the complete upstream app module and
+          # also inspect the packaged APK so path-layout changes cannot hide libs.
+          mapfile -t APK_FILES < <(find upstream/app_mojo/build/outputs -type f -name '*.apk' -print 2>/dev/null | sort || true)
+          for apk in "${APK_FILES[@]}"; do
+            echo "Inspecting APK native payload: $apk"
+            unzip -oq "$apk" 'lib/arm64-v8a/*.so' -d stage2/apk-extract || true
+          done
+
+          mapfile -t CANDIDATES < <(
+            find -L upstream/app_mojo stage2/apk-extract -type f -name '*.so' -print 2>/dev/null | sort -u
+          )
+          echo "Total native-library candidates: ${#CANDIDATES[@]}"
+
+          for candidate in "${CANDIDATES[@]}"; do
+            if ! "$READELF" -h "$candidate" 2>/dev/null | grep -qiE 'Machine:[[:space:]]*AArch64'; then
+              continue
+            fi
+            name="${candidate##*/}"
+            out="stage2/arm64-v8a/$name"
+            if [ -e "$out" ]; then
+              if ! cmp -s "$candidate" "$out"; then
+                echo "::error::Conflicting AArch64 libraries share the filename $name"
+                echo "First: $(grep -F "$name" stage2/native-library-list.txt | head -1 || true)"
+                echo "Second: $candidate"
+                exit 1
+              fi
+            else
               cp -v "$candidate" "$out"
-              printf '%s\\n' "$candidate" >> stage2/native-library-list.txt
+              printf '%s\t%s\n' "$name" "$candidate" >> stage2/native-library-list.txt
             fi
           done
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
-            echo "ERROR: Upstream build completed but no AArch64 ELF shared libraries were found."
-            echo "All upstream .so candidates:"
-            find -L upstream -type f -name '*.so' -print || true
-            echo "CMake native output directories:"
-            find upstream/app_mojo/.cxx -maxdepth 6 -type d -print 2>/dev/null | sort | tail -80 || true
+            echo "::error::No AArch64 shared libraries found in upstream app module or APK."
+            echo "CMake output directories:"
+            find upstream/app_mojo/.cxx -maxdepth 7 -type d -print 2>/dev/null | sort | tail -120 || true
+            echo "Native build output directories:"
+            find upstream/app_mojo/build -type d -path '*arm64-v8a*' -print 2>/dev/null | sort | tail -120 || true
             echo "Generated APKs:"
-            find -L upstream -type f -name '*.apk' -print || true
-            echo "APK output tree:"
-            find upstream/app_mojo/build/outputs -maxdepth 6 -print 2>/dev/null | sort | tail -100 || true
+            printf '%s\n' "${APK_FILES[@]}"
+            echo "All .so candidates:"
+            printf '%s\n' "${CANDIDATES[@]}"
             exit 1
           fi
 
@@ -108,7 +125,7 @@ jobs:
             echo "- Upstream: MojoLauncher/MojoLauncher"
             echo "- Ref: v3_openjdk"
             echo "- Commit: $(git -C upstream rev-parse HEAD)"
-            echo "- ABI: arm64-v8a (verified ELF machine: AArch64)"
+            echo "- ABI: arm64-v8a (each copied ELF verified as AArch64)"
             echo
             echo "## Submodules"
             git -C upstream submodule status
@@ -116,20 +133,22 @@ jobs:
             echo "## Native libraries"
             while IFS= read -r so; do
               [ -n "$so" ] || continue
+              name="${so##*/}"
               echo
-              echo "### $(basename "$so")"
-              echo "- Source: $(grep -F "/$(basename "$so")" stage2/native-library-list.txt | head -1)"
+              echo "### $name"
+              echo "- Source: $(awk -F '\t' -v n="$name" '$1 == n {print $2; exit}' stage2/native-library-list.txt)"
               echo "- SHA256: $(sha256sum "$so" | awk '{print $1}')"
               echo "- Size: $(stat -c '%s' "$so") bytes"
-              "$READelf" -h "$so" | grep -E 'Class:|Machine:'
+              "$READELF" -h "$so" | grep -E 'Class:|Machine:'
               echo "DT_NEEDED:"
-              "$READelf" -d "$so" | grep 'NEEDED' || true
+              "$READELF" -d "$so" | grep 'NEEDED' || true
               echo "JNI exports:"
-              "$READelf" --dyn-syms --wide "$so" | awk '$7 != "UND" && ($8 ~ /^JNI_OnLoad$/ || $8 ~ /^Java_/) {print}' || true
+              "$READELF" --dyn-syms --wide "$so" | awk '$7 != "UND" && ($8 ~ /^JNI_OnLoad$/ || $8 ~ /^Java_/) {print}' || true
             done < <(find stage2/arm64-v8a -type f -name '*.so' | sort)
           } > stage2/stage2_arm64_dependency_report.txt
 
           cp upstream/LICENSE stage2/licenses/MojoLauncher-LICENSE || true
+          rm -rf stage2/apk-extract
           find stage2/arm64-v8a -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
 
       - name: Upload native libraries and dependency report
