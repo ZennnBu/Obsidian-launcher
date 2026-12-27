@@ -128,6 +128,23 @@ text = text.replace('''    fun stopGame() {
         _isRunning.value = false
         _runningInstanceName.value = null
     }''')
+# Make the suspend launch method explicitly block-bodied so the native launch
+# coroutine and the surrounding class methods have unambiguous Kotlin scopes.
+text = text.replace(
+    "): LaunchOutcome = withContext(Dispatchers.IO) {",
+    "): LaunchOutcome {\\n        return withContext(Dispatchers.IO) {",
+    1,
+)
+text = text.replace(
+    "        LaunchOutcome.Started(prepared)\\n    }\\n\\n    fun stopGame() {",
+    "        LaunchOutcome.Started(prepared)\\n        }\\n    }\\n\\n    fun stopGame() {",
+    1,
+)
+if "): LaunchOutcome {\\n        return withContext(Dispatchers.IO) {" not in text:
+    raise SystemExit("Could not convert GameProcessManager.launch to explicit block body")
+if "LaunchOutcome.Started(prepared)\\n        }\\n    }\\n\\n    fun stopGame()" not in text:
+    raise SystemExit("Could not close explicit GameProcessManager.launch block")
+
 manager.write_text(text, encoding="utf-8")
 
 notice = root / "ZALITH_LAUNCHER_ATTRIBUTION.md"
