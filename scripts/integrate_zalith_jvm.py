@@ -141,7 +141,7 @@ anchor = "\n    fun stopGame()"
 if text.count(anchor) != 1:
     raise SystemExit("GameProcessManager.kt: stopGame method anchor not found exactly once")
 text = text.replace(anchor, "\n        }\n    }\n\n    fun stopGame()", 1)
-if "): LaunchOutcome {\\n        return withContext(Dispatchers.IO) {" not in text:
+if "): LaunchOutcome {\n        return withContext(Dispatchers.IO) {" not in text:
     raise SystemExit("Could not convert GameProcessManager.launch to explicit block body")
 
 
