@@ -63,6 +63,23 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app_mojo:assembleDebug --no-daemon --stacktrace
 
+      - name: Diagnose upstream native output layout
+        shell: bash
+        run: |
+          set +e
+          echo "WORKSPACE=$GITHUB_WORKSPACE"
+          pwd
+          echo "Upstream root:"
+          ls -la "$GITHUB_WORKSPACE/upstream"
+          echo "Native libraries anywhere in checkout:"
+          find -L "$GITHUB_WORKSPACE/upstream" -type f -iname '*.so' -printf '%p %s bytes\\n' | sort | head -200
+          echo "Native object and archive outputs:"
+          find "$GITHUB_WORKSPACE/upstream/app_mojo/.cxx" -type f \\( -name '*.o' -o -name '*.a' -o -name '*.so' \\) -printf '%p %s bytes\\n' 2>/dev/null | sort | head -200
+          echo "APK outputs:"
+          find "$GITHUB_WORKSPACE/upstream" -type f -iname '*.apk' -printf '%p %s bytes\\n' | sort | head -100
+          echo "CMake build directories:"
+          find "$GITHUB_WORKSPACE/upstream/app_mojo/.cxx" -maxdepth 5 -type d -print 2>/dev/null | sort | head -100
+
       - name: Extract and audit ARM64 native libraries
         shell: bash
         run: |
