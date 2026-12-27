@@ -87,10 +87,20 @@ jobs:
             unzip -oq "$apk" 'lib/arm64-v8a/*.so' -d stage2/apk-extract || true
           done
 
+          # Prefer the APK payload, then AGP's final stripped/merged outputs.
+          # CMake intermediates can contain unstripped copies of the same library.
           mapfile -t CANDIDATES < <(
-            find -L upstream stage2/apk-extract -type f -name '*.so' -print 2>/dev/null | sort -u
+            for search_root in \
+              stage2/apk-extract \
+              upstream/app_mojo/build/intermediates/stripped_native_libs \
+              upstream/app_mojo/build/intermediates/merged_native_libs \
+              upstream/app_mojo/build/intermediates/cxx; do
+              if [ -d "$search_root" ]; then
+                find -L "$search_root" -type f -name '*.so' -print 2>/dev/null
+              fi
+            done
           )
-          echo "Total native-library candidates: ${#CANDIDATES[@]}"
+          echo "Total prioritized native-library candidates: ${#CANDIDATES[@]}"
 
           for candidate in "${CANDIDATES[@]}"; do
             if ! "$READELF" -h "$candidate" 2>/dev/null | grep -qiE 'Machine:[[:space:]]*AArch64'; then
@@ -99,16 +109,11 @@ jobs:
             name="${candidate##*/}"
             out="stage2/arm64-v8a/$name"
             if [ -e "$out" ]; then
-              if ! cmp -s "$candidate" "$out"; then
-                echo "::error::Conflicting AArch64 libraries share the filename $name"
-                echo "First: $(grep -F "$name" stage2/native-library-list.txt | head -1 || true)"
-                echo "Second: $candidate"
-                exit 1
-              fi
-            else
-              cp -v "$candidate" "$out"
-              printf '%s\t%s\n' "$name" "$candidate" >> stage2/native-library-list.txt
+              echo "Skipping duplicate $name; keeping higher-priority source: $(awk -F '\\t' -v n="$name" '$1 == n {print $2; exit}' stage2/native-library-list.txt)"
+              continue
             fi
+            cp -v "$candidate" "$out"
+            printf '%s\\t%s\\n' "$name" "$candidate" >> stage2/native-library-list.txt
           done
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
