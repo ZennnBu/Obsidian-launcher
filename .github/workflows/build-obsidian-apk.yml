@@ -6,6 +6,7 @@ name: Build Obsidian Launcher APK
     paths:
       - 'obsidian-launcher-2.0.zip'
       - '.github/workflows/build-obsidian-apk.yml'
+      - 'scripts/apply_obsidian_source_fixes.py'
 
 permissions:
   contents: read
@@ -28,6 +29,12 @@ jobs:
           unzip -q obsidian-launcher-2.0.zip -d extracted
           echo "ZIP extracted successfully"
           find extracted -maxdepth 4 -type f | sort | head -160
+
+      - name: Apply verified Obsidian source corrections
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/apply_obsidian_source_fixes.py extracted
 
       - name: Locate Android Gradle project
         shell: bash
