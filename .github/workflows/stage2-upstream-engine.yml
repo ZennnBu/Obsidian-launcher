@@ -81,7 +81,7 @@ jobs:
               cp "$candidate" "stage2/arm64-v8a/${candidate##*/}"
               printf '%s\n' "$candidate" >> stage2/native-library-list.txt
             fi
-          done < <(find upstream/app_mojo -type f -name '*.so' -print 2>/dev/null | sort -u)
+          done < <(find -L upstream -type f -name '*.so' -print 2>/dev/null | sort -u)
 
           # Also inspect every generated APK, including flavor-specific paths.
           while IFS= read -r apk; do
@@ -98,14 +98,18 @@ jobs:
                 rm -f "$tmp"
               fi
             done < <(unzip -Z1 "$apk" | grep '^lib/arm64-v8a/.*\.so$' || true)
-          done < <(find upstream/app_mojo -type f -name '*.apk' -print 2>/dev/null | sort)
+          done < <(find -L upstream -type f -name '*.apk' -print 2>/dev/null | sort)
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
             echo "ERROR: Upstream build completed but no AArch64 ELF shared libraries were found."
             echo "All upstream .so candidates:"
-            find upstream/app_mojo -type f -name '*.so' -print || true
+            find -L upstream -type f -name '*.so' -print || true
+            echo "CMake native output directories:"
+            find upstream/app_mojo/.cxx -maxdepth 6 -type d -print 2>/dev/null | sort | tail -80 || true
             echo "Generated APKs:"
-            find upstream/app_mojo -type f -name '*.apk' -print || true
+            find -L upstream -type f -name '*.apk' -print || true
+            echo "APK output tree:"
+            find upstream/app_mojo/build/outputs -maxdepth 6 -print 2>/dev/null | sort | tail -100 || true
             exit 1
           fi
 
