@@ -74,22 +74,19 @@ jobs:
           test -n "$READelf"
 
           shopt -s nullglob
-          roots=(
-            "$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/cxx/Debug/*/obj/arm64-v8a
-            "$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/merged_native_libs/*/merge*NativeLibs/out/lib/arm64-v8a
-            "$GITHUB_WORKSPACE"/upstream/app_mojo/src/main/jniLibs/arm64-v8a
-          )
-          printf 'Found %s ARM64 native output directories\\n' "${#roots[@]}"
-          for root in "${roots[@]}"; do
-            echo "Scanning: $root"
-            while IFS= read -r candidate; do
-              [ -n "$candidate" ] || continue
-              out="stage2/arm64-v8a/${candidate##*/}"
-              if [ ! -s "$out" ]; then
-                cp "$candidate" "$out"
-                printf '%s\\n' "$candidate" >> stage2/native-library-list.txt
-              fi
-            done < <(find "$root" -maxdepth 1 -type f -name '*.so' -print | sort)
+          CMAKE_ARM64=("$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/cxx/Debug/*/obj/arm64-v8a/*.so)
+          JNILIBS_ARM64=("$GITHUB_WORKSPACE"/upstream/app_mojo/src/main/jniLibs/arm64-v8a/*.so)
+          MERGED_ARM64=("$GITHUB_WORKSPACE"/upstream/app_mojo/build/intermediates/merged_native_libs/*/merge*NativeLibs/out/lib/arm64-v8a/*.so)
+          echo "CMake ARM64 libraries: ${#CMAKE_ARM64[@]}"
+          echo "Bundled ARM64 libraries: ${#JNILIBS_ARM64[@]}"
+          echo "Merged ARM64 libraries: ${#MERGED_ARM64[@]}"
+          for candidate in "${CMAKE_ARM64[@]}" "${JNILIBS_ARM64[@]}" "${MERGED_ARM64[@]}"; do
+            [ -f "$candidate" ] || continue
+            out="stage2/arm64-v8a/${candidate##*/}"
+            if [ ! -s "$out" ]; then
+              cp -v "$candidate" "$out"
+              printf '%s\\n' "$candidate" >> stage2/native-library-list.txt
+            fi
           done
 
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
