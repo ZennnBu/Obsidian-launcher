@@ -132,17 +132,17 @@ text = text.replace('''    fun stopGame() {
 # coroutine and the surrounding class methods have unambiguous Kotlin scopes.
 text = text.replace(
     "): LaunchOutcome = withContext(Dispatchers.IO) {",
-    "): LaunchOutcome {\\n        return withContext(Dispatchers.IO) {",
+    "): LaunchOutcome {\n        return withContext(Dispatchers.IO) {",
     1,
 )
 text = text.replace(
-    "        LaunchOutcome.Started(prepared)\\n    }\\n\\n    fun stopGame() {",
-    "        LaunchOutcome.Started(prepared)\\n        }\\n    }\\n\\n    fun stopGame() {",
+    "        LaunchOutcome.Started(prepared)\n    }\n\n    fun stopGame() {",
+    "        LaunchOutcome.Started(prepared)\n        }\n    }\n\n    fun stopGame() {",
     1,
 )
-if "): LaunchOutcome {\\n        return withContext(Dispatchers.IO) {" not in text:
+if "): LaunchOutcome {\n        return withContext(Dispatchers.IO) {" not in text:
     raise SystemExit("Could not convert GameProcessManager.launch to explicit block body")
-if "LaunchOutcome.Started(prepared)\\n        }\\n    }\\n\\n    fun stopGame()" not in text:
+if "LaunchOutcome.Started(prepared)\n        }\n    }\n\n    fun stopGame()" not in text:
     raise SystemExit("Could not close explicit GameProcessManager.launch block")
 
 manager.write_text(text, encoding="utf-8")
