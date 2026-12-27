@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app_mojo:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app_mojo:assembleFullDebug --no-daemon --stacktrace
 
       - name: Extract and audit ARM64 native libraries
         shell: bash
