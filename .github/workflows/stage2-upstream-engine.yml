@@ -70,8 +70,13 @@ jobs:
           mkdir -p stage2/arm64-v8a stage2/licenses stage2/apk-extract
           : > stage2/native-library-list.txt
           NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
-          READELF="$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -type f -name llvm-readelf -print -quit)"
-          test -n "$READELF"
+          READELF="$(find -L "$NDK_ROOT/toolchains/llvm/prebuilt" \( -type f -o -type l \) -name llvm-readelf -print -quit)"
+          if [ -z "$READELF" ]; then
+            echo "::error::llvm-readelf was not found in the configured Android NDK."
+            find -L "$NDK_ROOT/toolchains/llvm/prebuilt" -maxdepth 5 -iname "*readelf*" -print || true
+            exit 1
+          fi
+          echo "Using ELF inspector: $READELF"
 
           # AGP/NDK versions place CMake outputs under .cxx (not reliably under
           # build/intermediates/cxx). Scan the complete upstream app module and
