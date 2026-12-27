@@ -1,6 +1,6 @@
 name: Build Obsidian Launcher APK
 
-on:
+'on':
   workflow_dispatch:
   push:
     paths:
@@ -13,38 +13,35 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check ZIP
+      - name: Check and extract source ZIP
+        shell: bash
         run: |
-          if [ ! -f "obsidian-launcher-2.0.zip" ]; then
-            echo "ERROR: obsidian-launcher-2.0.zip not found!"
-            exit 1
-          fi
-
-      - name: Extract project ZIP
-        run: |
+          set -euo pipefail
+          test -f "obsidian-launcher-2.0.zip"
           mkdir -p extracted
           unzip -q obsidian-launcher-2.0.zip -d extracted
           echo "ZIP extracted successfully"
-          find extracted -maxdepth 3 -type f | head -100
+          find extracted -maxdepth 4 -type f | sort | head -160
 
-      - name: Locate Android project
+      - name: Locate Android Gradle project
+        shell: bash
         run: |
-          PROJECT_DIR=$(find extracted -name settings.gradle.kts -printf '%h\n' | head -n 1)
-
+          set -euo pipefail
+          PROJECT_DIR="$(find extracted -type f \\( -name settings.gradle.kts -o -name settings.gradle \\) -printf '%h\\n' | head -n 1)"
           if [ -z "$PROJECT_DIR" ]; then
-            PROJECT_DIR=$(find extracted -name settings.gradle -printf '%h\n' | head -n 1)
-          fi
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Gradle Android project not found"
+            echo "ERROR: No Gradle settings file found in source ZIP."
             exit 1
           fi
-
+          if [ ! -f "$PROJECT_DIR/build.gradle" ] && [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
+            echo "ERROR: Gradle root build file missing in $PROJECT_DIR"
+            exit 1
+          fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Found project: $PROJECT_DIR"
 
@@ -60,12 +57,11 @@ jobs:
           packages: platform-tools
 
       - name: Install Android build dependencies
+        shell: bash
         run: |
-          sdkmanager "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.0.12077973" \
-            "cmake;3.22.1"
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -74,26 +70,60 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
         run: |
-          gradle assembleDebug --stacktrace
+          set -euo pipefail
+          gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK Artifact
+      - name: Run unit tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Locate and validate APK output
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-output
+          mapfile -t APKS < <(find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/*/*.apk' -print | sort)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "ERROR: Build completed but no APK was found."
+            find "$PROJECT_DIR" -type f -name '*.apk' -print || true
+            exit 1
+          fi
+          printf '%s\\n' "${APKS[@]}"
+          cp "${APKS[0]}" build-output/Obsidian-Launcher-2.0-debug.apk
+          sha256sum build-output/Obsidian-Launcher-2.0-debug.apk
+          ls -lh build-output/Obsidian-Launcher-2.0-debug.apk
+
+      - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: obsidian-launcher-debug-apk
-          path: |
-            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: build-output/Obsidian-Launcher-2.0-debug.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload Build Logs
+      - name: Upload extracted source snapshot for source-level review
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: obsidian-build-logs
+          name: obsidian-source-snapshot
+          path: extracted/
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload build reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-build-reports
           path: |
-            ${{ env.PROJECT_DIR }}/app/build/reports/
-            ${{ env.PROJECT_DIR }}/app/build/outputs/logs/
+            extracted/**/build/reports/
+            extracted/**/build/outputs/logs/
           if-no-files-found: ignore
           retention-days: 7
