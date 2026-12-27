@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app_mojo:assembleFullDebug --no-daemon --stacktrace
+          ./gradlew :app_mojo:assembleFullDebug -Pandroid.injected.build.abi=arm64-v8a --no-daemon --stacktrace
 
       - name: Extract and audit ARM64 native libraries
         shell: bash
@@ -83,7 +83,7 @@ jobs:
           done
 
           mapfile -t CANDIDATES < <(
-            find -L upstream/app_mojo stage2/apk-extract -type f -name '*.so' -print 2>/dev/null | sort -u
+            find -L upstream stage2/apk-extract -type f -name '*.so' -print 2>/dev/null | sort -u
           )
           echo "Total native-library candidates: ${#CANDIDATES[@]}"
 
@@ -109,9 +109,11 @@ jobs:
           if ! find stage2/arm64-v8a -type f -name '*.so' -print -quit | grep -q .; then
             echo "::error::No AArch64 shared libraries found in upstream app module or APK."
             echo "CMake output directories:"
-            find upstream/app_mojo/.cxx -maxdepth 7 -type d -print 2>/dev/null | sort | tail -120 || true
-            echo "Native build output directories:"
-            find upstream/app_mojo/build -type d -path '*arm64-v8a*' -print 2>/dev/null | sort | tail -120 || true
+            find upstream -type d -path '*/.cxx/*' -print 2>/dev/null | sort | tail -160 || true
+            echo "Native libraries anywhere in upstream:"
+            find -L upstream -type f -name '*.so' -print 2>/dev/null | sort | tail -200 || true
+            echo "ABI build output directories:"
+            find upstream -type d -path '*arm64-v8a*' -print 2>/dev/null | sort | tail -160 || true
             echo "Generated APKs:"
             printf '%s\n' "${APK_FILES[@]}"
             echo "All .so candidates:"
